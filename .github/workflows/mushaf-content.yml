@@ -1,0 +1,109 @@
+name: Madinah Mushaf content candidate
+on:
+  push:
+    branches: [tahfidh-v0.2]
+    paths: ['.github/workflows/mushaf-content.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Fetch pinned matching image and geometry edition
+        run: |
+          set -eu
+          git init "$RUNNER_TEMP/dataset"
+          git -C "$RUNNER_TEMP/dataset" remote add origin https://github.com/ahmedabdalharith/Quran-Mushaf-Data.git
+          git -C "$RUNNER_TEMP/dataset" sparse-checkout init --cone
+          git -C "$RUNNER_TEMP/dataset" sparse-checkout set data/images/hafs data/database data/coordinates/ayah licenses reports
+          git -C "$RUNNER_TEMP/dataset" fetch --depth=1 --filter=blob:none origin efe98319069abf77199bfa2e55a7191f12615bea
+          git -C "$RUNNER_TEMP/dataset" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/dataset" rev-parse HEAD)" = efe98319069abf77199bfa2e55a7191f12615bea
+      - name: Verify packer and install dependencies
+        run: |
+          echo '6e085a032dccda943cf356c9a158a788168cc8b3ee481d66de8d05c37704babc  x4-mushaf-v0.2-landscape-source.zip' | sha256sum -c -
+          unzip -q x4-mushaf-v0.2-landscape-source.zip -d "$RUNNER_TEMP"
+          python -m pip install Pillow==11.3.0
+          python -m unittest discover -s "$RUNNER_TEMP/x4-mushaf-v02/tests" -v
+      - name: Include matching verse-end markers and attached signs in masks
+        run: |
+          python - <<'PY'
+          import os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'x4-mushaf-v02/tools/prepare_mushaf.py'
+          s=p.read_text()
+          old="                halves,split,regions,scale=landscape_halves(im,words,lines)"
+          assert s.count(old)==1
+          new="""                # Use the source's measured per-line ayah segments, including markers.
+                # Keep the original word geometry checks and independently check segment coverage.
+                geom=json.loads((data/'coordinates/ayah'/f'{p:03d}.json').read_text())
+                if (geom['coordinate_system'],geom['reference_width'],geom['reference_height'],geom['page'])!=('hafs-qcf-v1-rendered-1',w,h,p):
+                    raise ValueError(f'Page {p}: mismatched ayah geometry')
+                segments=[]
+                for ay in geom['ayahs']:
+                    for seg in ay['segments']:
+                        segments.append((ay['surah'],ay['ayah'],seg['x'],seg['y'],seg['width'],seg['height'],w,h))
+                if set((r[0],r[1]) for r in segments)!=set((r[0],r[1]) for r in words):
+                    raise ValueError(f'Page {p}: ayah inventory mismatch')
+                for s,a,x,y,ww,hh,rw,rh in words:
+                    if not any(t[0]==s and t[1]==a and t[2]<=x and t[3]<=y and t[2]+t[4]>=x+ww and t[3]+t[5]>=y+hh for t in segments):
+                        raise ValueError(f'Page {p}: word outside matching ayah segment')
+                bitmap,boxes,count,error=raster_and_boxes(im,segments)
+                halves,split,regions,scale=landscape_halves(im,segments,lines)"""
+          # In the original loop h gets shadowed while assembling line bounds.
+          # Recover the true reference dimensions from the open source raster.
+          new=new.replace("                geom=json", "                w,h=im.size\n                geom=json")
+          p.write_text(s.replace(old,new))
+          PY
+      - name: Generate candidate pages
+        run: |
+          mkdir -p candidate/sd-root
+          python "$RUNNER_TEMP/x4-mushaf-v02/tools/prepare_mushaf.py" "$RUNNER_TEMP/dataset" candidate/sd-root/mushaf
+          mv candidate/sd-root/mushaf/READY-V2 candidate/READY-V2.NOT-YET-APPROVED
+          printf 'Madinah Mushaf\n' > 'candidate/sd-root/Madinah Mushaf.txt'
+          cp "$RUNNER_TEMP/dataset/THIRD_PARTY_NOTICES.md" "$RUNNER_TEMP/dataset/DATA_SOURCES.md" candidate/
+          cp -r "$RUNNER_TEMP/dataset/licenses" candidate/
+          cp "$RUNNER_TEMP/x4-mushaf-v02/tools/prepare_mushaf.py" candidate/
+          printf 'Source: https://github.com/ahmedabdalharith/Quran-Mushaf-Data/tree/efe98319069abf77199bfa2e55a7191f12615bea\nQCF V1 rendering, not V2 facsimile. Candidate for review only; READY marker intentionally withheld.\n' > candidate/README.txt
+      - name: Validate candidate binaries and generate review images
+        run: |
+          python - <<'PY'
+          import pathlib,struct,zlib,json,hashlib
+          from PIL import Image, ImageDraw
+          root=pathlib.Path('candidate/sd-root/mushaf')
+          report=json.loads((root/'pack-report.json').read_text())
+          assert len(report['pages'])==604 and len(report['landscape'])==1208
+          print('Mask-disabled sections:',len(report['hide_disabled']))
+          print(json.dumps(report['hide_disabled'],indent=2))
+          out=pathlib.Path('candidate/review');out.mkdir()
+          for row in report['pages']+report['landscape']:
+              p=row['page']; k=row.get('half',0)
+              path=root/(f'{p:03d}-{k}.msp' if k else f'{p:03d}.msp')
+              b=path.read_bytes()
+              magic,pn,n,a,kind,crc=struct.unpack('<4s4HI',b[:16])
+              w,h=(800,448) if k else (480,752)
+              assert magic==b'MSP2' and (pn,kind)==(p,k) and len(b)==16+10*n+w*h//8 and zlib.crc32(b[16:])&0xffffffff==crc
+              assert hashlib.sha256(b).hexdigest()==row['sha256']
+              if p in (1,2,3,7,293,440,562,604):
+                  im=Image.frombytes('1',(w,h),bytes(v^255 for v in b[16+10*n:])).convert('L')
+                  im.save(out/(path.stem+'.png'))
+                  d=ImageDraw.Draw(im)
+                  for i in range(n):
+                      rank,x0,y0,x1,y1=struct.unpack_from('<5H',b,16+10*i)
+                      if rank>0:d.rectangle((x0,y0,x1-1,y1-1),fill=255)
+                  im.save(out/(path.stem+'-hidden.png'))
+          print('1812 files passed structural checks; no visual approval implied.')
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: madinah-mushaf-v02-CANDIDATE
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
