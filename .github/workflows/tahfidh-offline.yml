@@ -1,8 +1,8 @@
-name: Tahfidh X4 offline v0.5
+name: Tahfidh X4 offline v0.6
 on:
   push:
     branches: [tahfidh-v0.2]
-    paths: ['.github/workflows/tahfidh-offline.yml', 'tahfidh/apply_offline_v04.py', 'tahfidh/apply_brand_v05.py']
+    paths: ['.github/workflows/tahfidh-offline.yml', 'tahfidh/apply_offline_v04.py', 'tahfidh/apply_brand_v05.py', 'tahfidh/apply_single_ayah_v06.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
         run: |
           set -eu
           test "$(git rev-parse 2.1.0^{commit})" = 67cd59b8ee37008f0d766fd36ee4be4cebf0fb50
-          git diff --exit-code 67cd59b8ee37008f0d766fd36ee4be4cebf0fb50 HEAD -- . ':!.github/workflows/tahfidh-x4-build.yml' ':!.github/workflows/mushaf-content.yml' ':!.github/workflows/tahfidh-dedicated.yml' ':!tahfidh/apply_dedicated_v03.py' ':!.github/workflows/tahfidh-offline.yml' ':!tahfidh/apply_offline_v04.py' ':!tahfidh/apply_brand_v05.py' ':!x4-mushaf-v0.2-landscape-source.zip'
+          git diff --exit-code 67cd59b8ee37008f0d766fd36ee4be4cebf0fb50 HEAD -- . ':!.github/workflows/tahfidh-x4-build.yml' ':!.github/workflows/mushaf-content.yml' ':!.github/workflows/tahfidh-dedicated.yml' ':!tahfidh/apply_dedicated_v03.py' ':!.github/workflows/tahfidh-offline.yml' ':!tahfidh/apply_offline_v04.py' ':!tahfidh/apply_brand_v05.py' ':!tahfidh/apply_single_ayah_v06.py' ':!tahfidh/prepare_single_ayah.py' ':!.github/workflows/tahfidh-single-ayah.yml' ':!x4-mushaf-v0.2-landscape-source.zip'
           echo '6e085a032dccda943cf356c9a158a788168cc8b3ee481d66de8d05c37704babc  x4-mushaf-v0.2-landscape-source.zip' | sha256sum -c -
           unzip -q x4-mushaf-v0.2-landscape-source.zip -d "$RUNNER_TEMP"
       - name: Run core and packer tests
@@ -43,6 +43,7 @@ jobs:
           python tahfidh/apply_dedicated_v03.py "$GITHUB_WORKSPACE"
           python tahfidh/apply_offline_v04.py "$GITHUB_WORKSPACE"
           python tahfidh/apply_brand_v05.py "$GITHUB_WORKSPACE"
+          python tahfidh/apply_single_ayah_v06.py "$GITHUB_WORKSPACE"
           git diff --exit-code -- partitions.csv platformio.ini freeink-sdk
       - name: Install upstream build dependencies
         run: |
@@ -62,14 +63,14 @@ jobs:
           assert 24 < len(b) <= 0x640000, 'Image exceeds observed X4 OTA app slot'
           assert b[0] == 0xe9 and struct.unpack_from('<H', b, 12)[0] == 5, 'Not an ESP32-C3 app image'
           p = pathlib.Path(os.environ['RUNNER_TEMP']) / 'experimental'
-          (p / 'tahfidh-x4-v0.5-UNVALIDATED.bin').write_bytes(b)
-          (p / 'SHA256SUMS').write_text(hashlib.sha256(b).hexdigest() + '  tahfidh-x4-v0.5-UNVALIDATED.bin\n')
+          (p / 'tahfidh-x4-v0.6-UNVALIDATED.bin').write_bytes(b)
+          (p / 'SHA256SUMS').write_text(hashlib.sha256(b).hexdigest() + '  tahfidh-x4-v0.6-UNVALIDATED.bin\n')
           (p / 'READ-ME.txt').write_text('EXPERIMENTAL APP ONLY. Not approved for flashing. Hardware and recovery verification and complete Mushaf content validation remain required.\n')
           PY
           python3 scripts/build_release_license.py --env gh_release --output "$RUNNER_TEMP/experimental/LICENSE"
       - uses: actions/upload-artifact@v6
         with:
-          name: tahfidh-x4-v0.5-UNVALIDATED
+          name: tahfidh-x4-v0.6-UNVALIDATED
           path: ${{ runner.temp }}/experimental/
           if-no-files-found: error
           retention-days: 7
