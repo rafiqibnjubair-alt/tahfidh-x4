@@ -1,0 +1,73 @@
+name: Tahfidh X4 dedicated v0.3
+on:
+  push:
+    branches: [tahfidh-v0.2]
+    paths: ['.github/workflows/tahfidh-dedicated.yml', 'tahfidh/apply_dedicated_v03.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: latest
+          enable-cache: false
+      - name: Verify baseline and source archive
+        run: |
+          set -eu
+          test "$(git rev-parse 2.1.0^{commit})" = 67cd59b8ee37008f0d766fd36ee4be4cebf0fb50
+          git diff --exit-code 67cd59b8ee37008f0d766fd36ee4be4cebf0fb50 HEAD -- . ':!.github/workflows/tahfidh-x4-build.yml' ':!.github/workflows/mushaf-content.yml' ':!.github/workflows/tahfidh-dedicated.yml' ':!tahfidh/apply_dedicated_v03.py' ':!x4-mushaf-v0.2-landscape-source.zip'
+          echo '6e085a032dccda943cf356c9a158a788168cc8b3ee481d66de8d05c37704babc  x4-mushaf-v0.2-landscape-source.zip' | sha256sum -c -
+          unzip -q x4-mushaf-v0.2-landscape-source.zip -d "$RUNNER_TEMP"
+      - name: Run core and packer tests
+        run: |
+          uv pip install --system Pillow
+          cd "$RUNNER_TEMP/x4-mushaf-v02"
+          g++ -std=c++17 tests/core_test.cpp -o "$RUNNER_TEMP/mushaf-test"
+          "$RUNNER_TEMP/mushaf-test"
+          python -m unittest discover -s tests -v
+      - name: Apply source overlay
+        run: |
+          python "$RUNNER_TEMP/x4-mushaf-v02/tools/apply_overlay.py" "$GITHUB_WORKSPACE"
+          python tahfidh/apply_dedicated_v03.py "$GITHUB_WORKSPACE"
+          git diff --exit-code -- partitions.csv platformio.ini freeink-sdk
+      - name: Install upstream build dependencies
+        run: |
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+          pio pkg install -e gh_release
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          ~/.platformio/penv/bin/pio --version
+      - name: Compile application only
+        run: pio run -e gh_release -j1
+      - name: Check application image and stage experimental artifact
+        run: |
+          mkdir -p "$RUNNER_TEMP/experimental"
+          python - <<'PY'
+          import pathlib, struct, hashlib, os
+          b = pathlib.Path('.pio/build/gh_release/firmware.bin').read_bytes()
+          assert 24 < len(b) <= 0x640000, 'Image exceeds observed X4 OTA app slot'
+          assert b[0] == 0xe9 and struct.unpack_from('<H', b, 12)[0] == 5, 'Not an ESP32-C3 app image'
+          p = pathlib.Path(os.environ['RUNNER_TEMP']) / 'experimental'
+          (p / 'tahfidh-x4-v0.3-UNVALIDATED.bin').write_bytes(b)
+          (p / 'SHA256SUMS').write_text(hashlib.sha256(b).hexdigest() + '  tahfidh-x4-v0.3-UNVALIDATED.bin\n')
+          (p / 'READ-ME.txt').write_text('EXPERIMENTAL APP ONLY. Not approved for flashing. Hardware and recovery verification and complete Mushaf content validation remain required.\n')
+          PY
+          python3 scripts/build_release_license.py --env gh_release --output "$RUNNER_TEMP/experimental/LICENSE"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tahfidh-x4-v0.3-UNVALIDATED
+          path: ${{ runner.temp }}/experimental/
+          if-no-files-found: error
+          retention-days: 7
