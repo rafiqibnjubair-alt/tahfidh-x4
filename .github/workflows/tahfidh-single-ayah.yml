@@ -1,0 +1,61 @@
+name: Tahfidh single ayah content v0.6
+on:
+  push:
+    branches: [tahfidh-v0.2]
+    paths: ['.github/workflows/tahfidh-single-ayah.yml', 'tahfidh/prepare_single_ayah.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Fetch pinned QCF edition
+        run: |
+          set -eu
+          git init "$RUNNER_TEMP/dataset"
+          git -C "$RUNNER_TEMP/dataset" remote add origin https://github.com/ahmedabdalharith/Quran-Mushaf-Data.git
+          git -C "$RUNNER_TEMP/dataset" sparse-checkout init --cone
+          git -C "$RUNNER_TEMP/dataset" sparse-checkout set data/images/hafs data/coordinates/ayah data/layout licenses
+          git -C "$RUNNER_TEMP/dataset" fetch --depth=1 --filter=blob:none origin efe98319069abf77199bfa2e55a7191f12615bea
+          git -C "$RUNNER_TEMP/dataset" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/dataset" rev-parse HEAD)" = efe98319069abf77199bfa2e55a7191f12615bea
+      - name: Generate single ayah candidate
+        run: |
+          python -m pip install Pillow==11.3.0
+          mkdir -p candidate/sd-root
+          python tahfidh/prepare_single_ayah.py "$RUNNER_TEMP/dataset/data" candidate/sd-root/ayahs
+          cp -r "$RUNNER_TEMP/dataset/licenses" candidate/
+          cp "$RUNNER_TEMP/dataset/THIRD_PARTY_NOTICES.md" "$RUNNER_TEMP/dataset/DATA_SOURCES.md" candidate/
+      - name: Check all generated files
+        run: |
+          python - <<'PY'
+          import pathlib,struct,zlib,json
+          root=pathlib.Path('candidate/sd-root/ayahs')
+          report=json.loads((root/'report.json').read_text())
+          files=list(root.glob('*/*.ayp'))
+          assert len(files)==report['available'] and report['total']==6236
+          for f in files:
+              b=f.read_bytes()
+              magic,s,a,p,n=struct.unpack_from('<4s4H',b)
+              assert magic==b'AY01' and (s,a)==(int(f.parent.name),int(f.stem)) and 1<=p<=604 and 1<=n<=255
+              size=480*672//8
+              assert len(b)==12+n*(4+size)
+              for i in range(n):
+                  off=12+i*(4+size)
+                  assert struct.unpack_from('<I',b,off)[0]==zlib.crc32(b[off+4:off+4+size])&0xffffffff
+          print('Verified candidate file structure and checksums, not Arabic content.')
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tahfidh-single-ayah-v06-PREVIEW
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
