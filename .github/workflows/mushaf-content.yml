@@ -36,35 +36,34 @@ jobs:
       - name: Include matching verse-end markers and attached signs in masks
         run: |
           python - <<'PY'
-          import os,pathlib
+          import os,pathlib,textwrap
           p=pathlib.Path(os.environ['RUNNER_TEMP'])/'x4-mushaf-v02/tools/prepare_mushaf.py'
           s=p.read_text()
-          old="                halves,split,regions,scale=landscape_halves(im,words,lines)"
+          old=' '*16+'halves,split,regions,scale=landscape_halves(im,words,lines)'
           assert s.count(old)==1
-          new="""                # Use the source's measured per-line ayah segments, including markers.
-                # Keep the original word geometry checks and independently check segment coverage.
-                geom=json.loads((data/'coordinates/ayah'/f'{p:03d}.json').read_text())
-                if (geom['coordinate_system'],geom['reference_width'],geom['reference_height'],geom['page'])!=('hafs-qcf-v1-rendered-1',w,h,p):
-                    raise ValueError(f'Page {p}: mismatched ayah geometry')
-                segments=[]
-                for ay in geom['ayahs']:
-                    for seg in ay['segments']:
-                        segments.append((ay['surah'],ay['ayah'],seg['x'],seg['y'],seg['width'],seg['height'],w,h))
-                if set((r[0],r[1]) for r in segments)!=set((r[0],r[1]) for r in words):
-                    raise ValueError(f'Page {p}: ayah inventory mismatch')
-                for s,a,x,y,ww,hh,rw,rh in words:
-                    if not any(t[0]==s and t[1]==a and t[2]<=x and t[3]<=y and t[2]+t[4]>=x+ww and t[3]+t[5]>=y+hh for t in segments):
-                        raise ValueError(f'Page {p}: word outside matching ayah segment')
-                bitmap,boxes,count,error=raster_and_boxes(im,segments)
-                halves,split,regions,scale=landscape_halves(im,segments,lines)"""
-          # In the original loop h gets shadowed while assembling line bounds.
-          # Recover the true reference dimensions from the open source raster.
-          new=new.replace("                geom=json", "                w,h=im.size\n                geom=json")
-          p.write_text(s.replace(old,new))
+          new=textwrap.indent('''w,h=im.size
+          geom=json.loads((data/'coordinates/ayah'/f'{p:03d}.json').read_text())
+          if (geom['coordinate_system'],geom['reference_width'],geom['reference_height'],geom['page'])!=('hafs-qcf-v1-rendered-1',w,h,p):
+              raise ValueError(f'Page {p}: mismatched ayah geometry')
+          segments=[]
+          for ay in geom['ayahs']:
+              for seg in ay['segments']:
+                  segments.append((ay['surah'],ay['ayah'],seg['x'],seg['y'],seg['width'],seg['height'],w,h))
+          if set((r[0],r[1]) for r in segments)!=set((r[0],r[1]) for r in words):
+              raise ValueError(f'Page {p}: ayah inventory mismatch')
+          for s,a,x,y,ww,hh,rw,rh in words:
+              if not any(t[0]==s and t[1]==a and t[2]<=x and t[3]<=y and t[2]+t[4]>=x+ww and t[3]+t[5]>=y+hh for t in segments):
+                  raise ValueError(f'Page {p}: word outside matching ayah segment')
+          bitmap,boxes,count,error=raster_and_boxes(im,segments)
+          halves,split,regions,scale=landscape_halves(im,segments,lines)''',' '*16)
+          updated=s.replace(old,new)
+          compile(updated,str(p),'exec')
+          p.write_text(updated)
           PY
       - name: Generate candidate pages
         run: |
           mkdir -p candidate/sd-root
+          python -m unittest discover -s "$RUNNER_TEMP/x4-mushaf-v02/tests" -v
           python "$RUNNER_TEMP/x4-mushaf-v02/tools/prepare_mushaf.py" "$RUNNER_TEMP/dataset" candidate/sd-root/mushaf
           mv candidate/sd-root/mushaf/READY-V2 candidate/READY-V2.NOT-YET-APPROVED
           printf 'Madinah Mushaf\n' > 'candidate/sd-root/Madinah Mushaf.txt'
