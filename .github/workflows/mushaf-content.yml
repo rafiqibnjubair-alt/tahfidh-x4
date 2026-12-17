@@ -59,6 +59,32 @@ jobs:
           updated=s.replace(old,new)
           assert updated.count('255 if x>=175 else 0')==1
           updated=updated.replace('255 if x>=175 else 0','255 if x>=205 else 0')
+          # Trim only genuinely blank margins, include all measured glyph geometry.
+          # Use one isotropic scale, with identical coordinate mapping for hiding.
+          anchor='def write_page(path,p,bitmap,boxes,count,kind=0):'
+          assert updated.count(anchor)==1
+          helper='''def fitted_portrait(image, words):
+              im=image.convert('L'); iw,ih=im.size
+              ink=im.point(lambda v:255 if v<245 else 0)
+              bb=ink.getbbox()
+              if not bb: raise ValueError('Blank source page')
+              x0,y0,x1,y1=bb
+              for _,_,x,y,w,h,rw,rh in words:
+                  if (rw,rh)!=(iw,ih) or x<0 or y<0 or w<=0 or h<=0 or x+w>iw or y+h>ih:
+                      raise ValueError('Invalid portrait geometry')
+                  x0=min(x0,math.floor(x)); y0=min(y0,math.floor(y))
+                  x1=max(x1,math.ceil(x+w)); y1=max(y1,math.ceil(y+h))
+              x0=max(0,x0-5); y0=max(0,y0-5); x1=min(iw,x1+5); y1=min(ih,y1+5)
+              cropped=im.crop((x0,y0,x1,y1)); cw,ch=cropped.size
+              if ink.crop((x0,y0,x1,y1)).histogram()[255]!=ink.histogram()[255]:
+                  raise ValueError('Portrait crop loses source ink')
+              sub=[(s,a,x-x0,y-y0,w,h,cw,ch) for s,a,x,y,w,h,_,_ in words]
+              return raster_and_boxes(cropped,sub)
+
+          '''
+          updated=updated.replace(anchor,helper+anchor)
+          assert updated.count('bitmap,boxes,count,error=raster_and_boxes(im,segments)')==1
+          updated=updated.replace('bitmap,boxes,count,error=raster_and_boxes(im,segments)','bitmap,boxes,count,error=fitted_portrait(im,segments)')
           compile(updated,str(p),'exec')
           p.write_text(updated)
           PY
@@ -104,7 +130,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v6
         with:
-          name: madinah-mushaf-v02-STRONGER-INK-CANDIDATE
+          name: madinah-mushaf-v04-FITTED-CANDIDATE
           path: candidate/
           if-no-files-found: error
           retention-days: 7
