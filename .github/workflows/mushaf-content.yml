@@ -85,6 +85,13 @@ jobs:
           updated=updated.replace(anchor,helper+anchor)
           assert updated.count('bitmap,boxes,count,error=raster_and_boxes(im,segments)')==1
           updated=updated.replace('bitmap,boxes,count,error=raster_and_boxes(im,segments)','bitmap,boxes,count,error=fitted_portrait(im,segments)')
+          # Reserve breathing room at the display bezel and footer.
+          old_scale='min((W-8)/iw,(H-4)/ih)'
+          assert updated.count(old_scale)==1
+          updated=updated.replace(old_scale,'min((W-32)/iw,(H-36)/ih)')
+          old_landscape='min((LW-8)/(x1-x0),(LH-4)/max(split-y0,y1-split))'
+          assert updated.count(old_landscape)==1
+          updated=updated.replace(old_landscape,'min((LW-32)/(x1-x0),(LH-24)/max(split-y0,y1-split))')
           compile(updated,str(p),'exec')
           p.write_text(updated)
           PY
@@ -118,6 +125,12 @@ jobs:
               w,h=(800,448) if k else (480,752)
               assert magic==b'MSP2' and (pn,kind)==(p,k) and len(b)==16+10*n+w*h//8 and zlib.crc32(b[16:])&0xffffffff==crc
               assert hashlib.sha256(b).hexdigest()==row['sha256']
+              # Check rendered ink stays inside the designated safe area on every page.
+              visible=Image.frombytes('1',(w,h),bytes(v^255 for v in b[16+10*n:])).convert('L')
+              bounds=visible.point(lambda v:255-v).getbbox()
+              margin_y=12 if k else 18
+              assert bounds and bounds[0]>=16 and bounds[2]<=w-16 and bounds[1]>=margin_y and bounds[3]<=h-margin_y, (path,bounds)
+
               if p in (1,2,3,7,293,440,562,604):
                   im=Image.frombytes('1',(w,h),bytes(v^255 for v in b[16+10*n:])).convert('L')
                   im.save(out/(path.stem+'.png'))
@@ -130,7 +143,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v6
         with:
-          name: madinah-mushaf-v04-FITTED-CANDIDATE
+          name: madinah-mushaf-v05-PADDED-CANDIDATE
           path: candidate/
           if-no-files-found: error
           retention-days: 7
