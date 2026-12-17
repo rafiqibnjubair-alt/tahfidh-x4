@@ -57,6 +57,8 @@ jobs:
           bitmap,boxes,count,error=raster_and_boxes(im,segments)
           halves,split,regions,scale=landscape_halves(im,segments,lines)''',' '*16)
           updated=s.replace(old,new)
+          assert updated.count('255 if x>=175 else 0')==1
+          updated=updated.replace('255 if x>=175 else 0','255 if x>=205 else 0')
           compile(updated,str(p),'exec')
           p.write_text(updated)
           PY
@@ -102,7 +104,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v6
         with:
-          name: madinah-mushaf-v02-CANDIDATE
+          name: madinah-mushaf-v02-STRONGER-INK-CANDIDATE
           path: candidate/
           if-no-files-found: error
           retention-days: 7
